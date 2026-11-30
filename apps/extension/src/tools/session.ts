@@ -113,6 +113,8 @@ export interface SessionStopDeps {
    * pure. Tests can inject a fake `ChromeTabsApi` too.
    */
   tabsQuery?: ChromeTabsApi;
+  /** Best-effort cleanup of browser-owned visual markers before mutating tabs. */
+  removeNativeTabMarker?: (tabId: number) => Promise<void>;
 }
 
 /** Longest agent label the control hint renders without truncating mid-word. */
@@ -336,6 +338,13 @@ async function stopSession(
   }
 
   return manager.withExpectedWindowClose(ctx, async () => {
+    // Ungroup while the tab still exists rather than closing the last tab in
+    // a Pagehand group. Ordinary user groups are never passed to tabs.ungroup.
+    if (deps.removeNativeTabMarker) {
+      await Promise.allSettled(
+        [...ctx.agentCreatedTabs, ...(ctx.observedTabs ?? [])].map(deps.removeNativeTabMarker),
+      );
+    }
     // Step 4: close every tab explicitly created by the agent, including the
     // home tab. `tabsApi` is a
     // TabMutationApi (remove only); `queryApi` is a separate read-only

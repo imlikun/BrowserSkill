@@ -37,6 +37,7 @@ import { attachLongScreenshot } from "@/long-screenshot/background";
 import { createDisconnectCleanup } from "@/session-manager/disconnect-cleanup";
 import { attachSessionEventHandler } from "@/session-manager/event-handler";
 import { isAgentControlledTab, SessionManager } from "@/session-manager/manager";
+import { NativeTabMarker } from "@/session-manager/native-tab-marker";
 import {
   attachBorrowNotificationButtonHandler,
   attachBorrowNotificationClickHandler,
@@ -101,6 +102,24 @@ export default defineBackground(() => {
   const sessionsLive = attachSessionsLiveFlag({ manager: sessions });
   const popupSnapshotRefreshers = new Set<() => void>();
   const controlModes = new Map<string, OverlayMode>();
+  const nativeTabMarker =
+    typeof chrome.tabs.group === "function" &&
+    typeof chrome.tabs.ungroup === "function" &&
+    typeof chrome.tabGroups?.update === "function"
+      ? new NativeTabMarker(chrome, (tabId, windowId) => {
+          const ctx = sessions.findByWindowId(windowId);
+          return (
+            ctx !== null &&
+            !sessions.isWindowCloseExpected(ctx) &&
+            (controlModes.get(ctx.sessionId) ?? "control") === "control" &&
+            isAgentControlledTab(ctx, tabId)
+          );
+        })
+      : undefined;
+
+  const removeNativeTabMarker = nativeTabMarker
+    ? (tabId: number) => nativeTabMarker.remove(tabId)
+    : undefined;
 
   watchRemoteAuthorization();
   const daemonPort = watchDaemonConnection(
@@ -198,6 +217,8 @@ export default defineBackground(() => {
 
   async function pushOverlayStateForTab(tabId: number, windowId?: number): Promise<void> {
     const state = overlayStateForTab(tabId, windowId);
+    if (state.mode === "control") void nativeTabMarker?.sync(tabId);
+    else void nativeTabMarker?.remove(tabId);
     await pushOverlayStateToTab(tabId, state);
   }
 
@@ -226,6 +247,7 @@ export default defineBackground(() => {
       if (!liveSessionIds.has(sessionId)) controlModes.delete(sessionId);
     }
     pushAllAgentOverlayStates();
+    nativeTabMarker?.syncOwned();
     for (const refresh of popupSnapshotRefreshers) refresh();
   }
 
@@ -256,6 +278,7 @@ export default defineBackground(() => {
     void pushOverlayStateForTab(tab.id, tab.windowId);
   });
   chrome.tabs.onDetached.addListener((tabId) => {
+    void nativeTabMarker?.remove(tabId);
     debug.releaseTab(tabId);
     const releasedSessionIds = sessions.releaseObservedTab(tabId);
     if (releasedSessionIds.length > 0) void pushOverlayStateForTab(tabId);
@@ -265,6 +288,7 @@ export default defineBackground(() => {
         .catch((error) => console.debug("[bsk] observed tab release failed", error));
   });
   chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
+    void nativeTabMarker?.remove(tabId);
     debug.stopTab(tabId, "tab_closed");
     sessions.forgetClosedTab(tabId, { isWindowClosing: removeInfo.isWindowClosing });
     debug.sync();
@@ -281,6 +305,7 @@ export default defineBackground(() => {
       cdp,
       tabManagement: { tabs: chromeTabMutationApi },
       tabsQuery: chromeTabsApi,
+      removeNativeTabMarker,
     },
     onSessionsChanged: onOverlaySessionStateChanged,
   });
@@ -331,6 +356,7 @@ export default defineBackground(() => {
     recording: recordDeps,
     onSessionsChanged: onOverlaySessionStateChanged,
     onBrowserControlResumed,
+    removeNativeTabMarker,
     onAgentTabClaimed: (tabId, windowId) => {
       void pushOverlayStateForTab(tabId, windowId);
     },

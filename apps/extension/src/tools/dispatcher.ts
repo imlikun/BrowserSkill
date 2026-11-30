@@ -150,6 +150,7 @@ export interface DispatcherDeps {
   onBrowserControlResumed?: (sessionId: string) => void;
   /** Invoked after a tab is explicitly claimed so its overlay can be refreshed immediately. */
   onAgentTabClaimed?: (tabId: number, windowId: number) => void;
+  removeNativeTabMarker?: (tabId: number) => Promise<void>;
   /** User approval for `tool.tab_borrow` (overlay in content script). */
   approveBorrow?: BorrowConfirmationApprover;
   interactionPreferences?: InteractionPreferenceStore;
@@ -186,6 +187,7 @@ export class ToolDispatcher {
   private readonly onSessionsChanged?: () => void;
   private readonly onBrowserControlResumed?: (sessionId: string) => void;
   private readonly onAgentTabClaimed?: (tabId: number, windowId: number) => void;
+  private readonly removeNativeTabMarker?: (tabId: number) => Promise<void>;
   private readonly approveBorrow?: BorrowConfirmationApprover;
   private readonly interactionPreferences?: InteractionPreferenceStore;
   private readonly helpNotificationCopy?: () => { title: string; body: string };
@@ -212,6 +214,7 @@ export class ToolDispatcher {
     this.onSessionsChanged = deps.onSessionsChanged;
     this.onBrowserControlResumed = deps.onBrowserControlResumed;
     this.onAgentTabClaimed = deps.onAgentTabClaimed;
+    this.removeNativeTabMarker = deps.removeNativeTabMarker;
     this.approveBorrow = deps.approveBorrow;
     this.interactionPreferences = deps.interactionPreferences;
     this.helpNotificationCopy = deps.helpNotificationCopy;
@@ -456,6 +459,7 @@ export class ToolDispatcher {
           // and silently no-op when they are absent.
           tabManagement: { tabs: chromeTabMutationApi },
           tabsQuery: chromeTabsApi,
+          removeNativeTabMarker: this.removeNativeTabMarker,
           signal,
         });
       }
