@@ -35,6 +35,7 @@ export class TabIconTinter {
   private saved: SavedIcon[] = [];
   private applied: string | null = null;
   private observer: MutationObserver | null = null;
+  private timer: number | null = null;
 
   /** Apply, refresh or clear the tint. Safe to call repeatedly. */
   apply(active: boolean, agentName: string | null): void {
@@ -65,6 +66,10 @@ export class TabIconTinter {
   clear(): void {
     this.observer?.disconnect();
     this.observer = null;
+    if (this.timer !== null) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
     this.restore();
     this.applied = null;
   }
@@ -85,24 +90,49 @@ export class TabIconTinter {
   }
 
   /**
-   * Sites that swap their own favicon (unread badges and friends) would erase
-   * the tint; re-assert it when a new icon link appears while controlling.
+   * Sites swap their own favicon (unread badges, SPA route changes) by
+   * rewriting the `href` of an existing link, not by adding a new one, so both
+   * childList and attribute mutations are watched. A slow timer backs that up
+   * for frameworks that replace the link after our observer fires.
    */
   private watch(): void {
     if (this.observer || !document.head) return;
     const href = this.applied;
     if (!href) return;
-    this.observer = new MutationObserver(() => {
-      const current = this.applied;
-      if (!current) return;
-      for (const el of Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]'))) {
-        if (el.getAttribute(MANAGED_ATTR) === null) {
-          el.setAttribute(MANAGED_ATTR, "");
-          el.setAttribute("href", current);
-          this.saved.push({ el, href: null });
-        }
-      }
+    this.observer = new MutationObserver(() => this.reassert());
+    this.observer.observe(document.head, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["href"],
     });
-    this.observer.observe(document.head, { childList: true, subtree: true });
+    if (this.timer === null) {
+      this.timer = setInterval(() => this.reassert(), 2000) as unknown as number;
+    }
+  }
+
+  private reassert(): void {
+    const current = this.applied;
+    if (!current) return;
+    const links = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]'));
+    if (links.length === 0) {
+      // The page replaced its whole <head> (SPA hydration); put ours back.
+      const link = document.createElement("link");
+      link.rel = "icon";
+      link.setAttribute(MANAGED_ATTR, "");
+      link.setAttribute("href", current);
+      document.head?.appendChild(link);
+      this.saved.push({ el: link, href: null });
+      return;
+    }
+    for (const el of links) {
+      if (el.getAttribute(MANAGED_ATTR) === null) {
+        el.setAttribute(MANAGED_ATTR, "");
+        this.saved.push({ el, href: null });
+      }
+      if (el.getAttribute("href") !== current) {
+        el.setAttribute("href", current);
+      }
+    }
   }
 }
