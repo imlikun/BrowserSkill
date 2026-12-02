@@ -209,6 +209,7 @@ export default defineContentScript({
                 interrupting: overlayState.interrupting,
                 automationBypass: overlayState.automationBypassCount > 0,
                 agentName: overlayState.activeAgentName,
+                taskName: overlayState.activeTaskName,
                 sessionId: overlayState.activeSessionId,
                 onInterrupt: handleInterrupt,
               }),
@@ -242,7 +243,12 @@ export default defineContentScript({
       activeAgentState = state;
       // `undefined` from an older background means "no name"; treat it as null
       // so a stale label never survives a reconnect.
-      overlays.applyAgentControlMode(state.sessionId, state.mode, state.agentName ?? null);
+      overlays.applyAgentControlMode(
+        state.sessionId,
+        state.mode,
+        state.agentName ?? null,
+        state.taskName ?? null,
+      );
       const snapshot = overlays.snapshot();
       tabIcon.apply(
         snapshot.controlMode === "control" &&

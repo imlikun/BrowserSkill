@@ -88,6 +88,11 @@ export interface OverlayAgentStateMessage extends OverlayVersion {
    * generic label plus the session id.
    */
   agentName: string | null;
+  /**
+   * Task name of the session (`ph session start --name`), or `null` when the
+   * client sent none. Shows parallel agent tasks apart at a glance.
+   */
+  taskName: string | null;
 }
 
 export interface OverlayInterruptRequest {
@@ -171,6 +176,7 @@ export function isOverlayAgentStateMessage(message: unknown): message is Overlay
     sessionId?: unknown;
     mode?: unknown;
     agentName?: unknown;
+    taskName?: unknown;
     epoch?: unknown;
     generation?: unknown;
   };
@@ -185,6 +191,10 @@ export function isOverlayAgentStateMessage(message: unknown): message is Overlay
     (candidate.agentName === undefined ||
       typeof candidate.agentName === "string" ||
       candidate.agentName === null) &&
+    // Older backgrounds omit the field; treat that as "no task".
+    (candidate.taskName === undefined ||
+      typeof candidate.taskName === "string" ||
+      candidate.taskName === null) &&
     isOverlayVersion(candidate)
   );
 }

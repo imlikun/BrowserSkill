@@ -11,6 +11,8 @@ export interface ControlOverlayProps {
   agentName?: string | null;
   /** Session id shown when the client did not supply a name. */
   sessionId?: string | null;
+  /** Task name (`ph session start --name`); distinguishes parallel tasks. */
+  taskName?: string | null;
   onInterrupt: () => void;
 }
 
@@ -32,6 +34,7 @@ export function ControlOverlay({
   automationBypass,
   agentName = null,
   sessionId = null,
+  taskName = null,
   onInterrupt,
 }: ControlOverlayProps) {
   const { t } = useTranslation("extension");
@@ -82,6 +85,7 @@ export function ControlOverlay({
   const displayName =
     agentName && agentName.trim() !== "" ? agentName : t("controlOverlay.unknownAgent");
   const statusText = t("controlOverlay.statusFor", { agent: displayName });
+  const taskChip = taskName && taskName.trim() !== "" ? taskName.trim() : null;
   const sessionChip = sessionId ? sessionId.slice(0, SESSION_CHIP_LENGTH) : null;
   const fade = {
     opacity: show ? 1 : 0,
@@ -180,7 +184,28 @@ export function ControlOverlay({
         >
           {statusText}
         </span>
-        {sessionChip ? (
+        {taskChip ? (
+          <span
+            data-slot="control-overlay-task"
+            title={taskChip}
+            style={{
+              fontSize: 13,
+              fontWeight: 500,
+              color: "#9a3412",
+              backgroundColor: "#fff7ed",
+              border: "1px solid #fed7aa",
+              borderRadius: 9999,
+              padding: "2px 10px",
+              maxWidth: 260,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              userSelect: "none",
+            }}
+          >
+            {taskChip}
+          </span>
+        ) : sessionChip ? (
           <span
             data-slot="control-overlay-session"
             style={{

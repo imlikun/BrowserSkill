@@ -23,6 +23,12 @@ export interface SessionContext {
    * the client did not send one.
    */
   agentName?: string;
+  /**
+   * Task name captured at `tool.session_start` (`ph session start --name`).
+   * Shown next to the agent label so parallel agent tasks stay
+   * distinguishable; absent when the client did not send one.
+   */
+  taskName?: string;
 }
 
 /** Whether this session has explicitly claimed control of `tabId`. */
@@ -59,6 +65,8 @@ export interface SessionStartOptions {
   focused?: boolean;
   /** Client display name echoed in this window's control hints. */
   agentName?: string;
+  /** Optional task name echoed in this window's control hints. */
+  taskName?: string;
   /** Cancellation for the transactional Agent Window startup sequence. */
   signal?: AbortSignal;
 }
@@ -262,9 +270,14 @@ export class SessionManager {
     let windowId: number | null = null;
     const agentCreatedTabs = new Set<number>();
     // Hoisted so the cleanup path below can label the retained context too.
-    const { agentName } = opts;
+    const { agentName, taskName } = opts;
     try {
-      const { signal: _signal, agentName: _agentName, ...createOptions } = opts;
+      const {
+        signal: _signal,
+        agentName: _agentName,
+        taskName: _taskName,
+        ...createOptions
+      } = opts;
       const created = await this.agentWindow.create(AGENT_WINDOW_HOME, createOptions);
       windowId = created.windowId;
       for (const tabId of created.initialTabIds) agentCreatedTabs.add(tabId);
@@ -289,6 +302,7 @@ export class SessionManager {
         agentCreatedTabs,
         createdAtMs: this.now(),
         ...(agentName ? { agentName } : {}),
+        ...(taskName ? { taskName } : {}),
       };
       this.sessions.set(sessionId, ctx);
       this.windowIndex.set(windowId, sessionId);
@@ -309,6 +323,7 @@ export class SessionManager {
             agentCreatedTabs,
             createdAtMs: this.now(),
             ...(agentName ? { agentName } : {}),
+            ...(taskName ? { taskName } : {}),
           };
           this.sessions.set(sessionId, pending);
           this.windowIndex.set(windowId, sessionId);

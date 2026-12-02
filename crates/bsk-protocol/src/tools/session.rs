@@ -62,6 +62,12 @@ pub struct SessionStartParams {
     /// hints; `None` falls back to a generic label plus the session id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_name: Option<String>,
+    /// Optional task name (`ph session start --name`) forwarded from the
+    /// daemon. The extension shows it in the Agent Window control hints so
+    /// parallel agent tasks stay distinguishable; `None` keeps the legacy
+    /// agent-name-only pill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

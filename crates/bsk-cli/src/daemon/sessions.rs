@@ -463,6 +463,9 @@ pub struct AgentWindowOptions {
     pub focused: Option<bool>,
     /// Client display name echoed in the Agent Window control hints.
     pub agent_name: Option<String>,
+    /// Optional task name echoed in the Agent Window control hints so
+    /// parallel agent tasks stay distinguishable.
+    pub task_name: Option<String>,
 }
 
 /// Ask the chosen browser to create a fresh Agent Window for a brand-new
@@ -552,6 +555,7 @@ pub(crate) async fn start_session_recoverable(
         focused: window.focused,
         unattended: false,
         agent_name: window.agent_name.clone(),
+        task_name: window.task_name.clone(),
     };
     let rpc_id = next_rpc_id("sess-start");
     let request = RequestFrame {
@@ -1094,6 +1098,7 @@ mod link_tests {
                         size: None,
                         focused: Some(false),
                         agent_name: None,
+                        task_name: None,
                     },
                     Duration::ZERO,
                     timeout,

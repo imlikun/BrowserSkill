@@ -1031,6 +1031,7 @@ pub(super) async fn handle_session_start(
             size: window_size,
             focused: params.focused,
             agent_name: params.agent_name,
+            task_name: task_name.clone(),
         },
         state.config.extension_connect_wait,
         DEFAULT_RPC_TIMEOUT,

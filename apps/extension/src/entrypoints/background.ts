@@ -102,24 +102,37 @@ export default defineBackground(() => {
   const sessionsLive = attachSessionsLiveFlag({ manager: sessions });
   const popupSnapshotRefreshers = new Set<() => void>();
   const controlModes = new Map<string, OverlayMode>();
-  const nativeTabMarker =
-    typeof chrome.tabs.group === "function" &&
-    typeof chrome.tabs.ungroup === "function" &&
-    typeof chrome.tabGroups?.update === "function"
-      ? new NativeTabMarker(chrome, (tabId, windowId) => {
-          const ctx = sessions.findByWindowId(windowId);
-          return (
-            ctx !== null &&
-            !sessions.isWindowCloseExpected(ctx) &&
-            (controlModes.get(ctx.sessionId) ?? "control") === "control" &&
-            isAgentControlledTab(ctx, tabId)
-          );
-        })
-      : undefined;
+  /**
+   * Native tab markers are built on first use, not at worker start. Turbo
+   * can expose `chrome.tabGroups` a moment after the service worker begins
+   * executing, so probing the API during module evaluation leaves the
+   * marker permanently disabled for that worker incarnation.
+   */
+  let nativeTabMarker: NativeTabMarker | undefined;
+  function getNativeTabMarker(): NativeTabMarker | undefined {
+    if (nativeTabMarker) return nativeTabMarker;
+    if (
+      typeof chrome.tabs.group !== "function" ||
+      typeof chrome.tabs.ungroup !== "function" ||
+      typeof chrome.tabGroups?.update !== "function"
+    ) {
+      return undefined;
+    }
+    nativeTabMarker = new NativeTabMarker(chrome, (tabId, windowId) => {
+      const ctx = sessions.findByWindowId(windowId);
+      return (
+        ctx !== null &&
+        !sessions.isWindowCloseExpected(ctx) &&
+        (controlModes.get(ctx.sessionId) ?? "control") === "control" &&
+        isAgentControlledTab(ctx, tabId)
+      );
+    });
+    return nativeTabMarker;
+  }
 
-  const removeNativeTabMarker = nativeTabMarker
-    ? (tabId: number) => nativeTabMarker.remove(tabId)
-    : undefined;
+  const removeNativeTabMarker = async (tabId: number) => {
+    await getNativeTabMarker()?.remove(tabId);
+  };
 
   watchRemoteAuthorization();
   const daemonPort = watchDaemonConnection(
@@ -171,6 +184,7 @@ export default defineBackground(() => {
         sessionId: null,
         mode: "hidden",
         agentName: null,
+        taskName: null,
         ...nextOverlayVersion(),
       };
     }
@@ -181,6 +195,8 @@ export default defineBackground(() => {
       // Each Agent Window carries the label of the client that created its
       // session, so two agents on two windows stay distinguishable.
       agentName: ctx.agentName ?? null,
+      // The task name tells two tasks of the same client apart.
+      taskName: ctx.taskName ?? null,
       ...nextOverlayVersion(),
     };
   }
@@ -200,6 +216,7 @@ export default defineBackground(() => {
       sessionId: null,
       mode: "hidden",
       agentName: null,
+      taskName: null,
       ...nextOverlayVersion(),
     };
   }
@@ -217,8 +234,8 @@ export default defineBackground(() => {
 
   async function pushOverlayStateForTab(tabId: number, windowId?: number): Promise<void> {
     const state = overlayStateForTab(tabId, windowId);
-    if (state.mode === "control") void nativeTabMarker?.sync(tabId);
-    else void nativeTabMarker?.remove(tabId);
+    if (state.mode === "control") void getNativeTabMarker()?.sync(tabId);
+    else void getNativeTabMarker()?.remove(tabId);
     await pushOverlayStateToTab(tabId, state);
   }
 
@@ -247,7 +264,7 @@ export default defineBackground(() => {
       if (!liveSessionIds.has(sessionId)) controlModes.delete(sessionId);
     }
     pushAllAgentOverlayStates();
-    nativeTabMarker?.syncOwned();
+    getNativeTabMarker()?.syncOwned();
     for (const refresh of popupSnapshotRefreshers) refresh();
   }
 
@@ -278,7 +295,7 @@ export default defineBackground(() => {
     void pushOverlayStateForTab(tab.id, tab.windowId);
   });
   chrome.tabs.onDetached.addListener((tabId) => {
-    void nativeTabMarker?.remove(tabId);
+    void getNativeTabMarker()?.remove(tabId);
     debug.releaseTab(tabId);
     const releasedSessionIds = sessions.releaseObservedTab(tabId);
     if (releasedSessionIds.length > 0) void pushOverlayStateForTab(tabId);
@@ -288,7 +305,7 @@ export default defineBackground(() => {
         .catch((error) => console.debug("[bsk] observed tab release failed", error));
   });
   chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
-    void nativeTabMarker?.remove(tabId);
+    void getNativeTabMarker()?.remove(tabId);
     debug.stopTab(tabId, "tab_closed");
     sessions.forgetClosedTab(tabId, { isWindowClosing: removeInfo.isWindowClosing });
     debug.sync();
