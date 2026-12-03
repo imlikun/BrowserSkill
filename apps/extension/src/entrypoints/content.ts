@@ -40,6 +40,7 @@ import {
   isOverlayAgentOverlayResetMessage,
   isOverlayAgentStateMessage,
   OVERLAY_AUTOMATION_BYPASS,
+  OVERLAY_MSG_MANUAL_CONTROL,
   OVERLAY_MSG_READY,
   type OverlayAgentOverlayResetMessage,
   type OverlayAgentStateMessage,
@@ -87,6 +88,7 @@ export default defineContentScript({
     const overlayVersions = new OverlayVersionGate();
     let hostLossReported = false;
     let remountInProgress = false;
+    let manualRequestPending = false;
 
     // Load the user's control-hints preference up front so an already-active
     // Agent session does not flash the overlay before the stored value lands.
@@ -178,16 +180,18 @@ export default defineContentScript({
     function renderReactOverlays(): void {
       const overlayState = overlays.snapshot();
       const controlOverlayVisible = shouldShowAgentControlOverlay(overlayState);
+      const manual = overlayState.controlMode === "manual";
       // Leaving control (including help/record UI) must not retain click leases.
-      if (!controlOverlayVisible) inputPassthrough.reset();
+      if (!controlOverlayVisible || manual) inputPassthrough.reset();
       const interactiveOverlayVisible =
         overlayState.borrowRequests.length > 0 ||
         overlayState.activeHelp !== null ||
-        overlayState.activeRecord !== null;
+        overlayState.activeRecord !== null ||
+        controlOverlayVisible;
       setOverlayHostHiddenFromAccessibility(!interactiveOverlayVisible);
       setOverlaySurfaceState(
         controlOverlayVisible,
-        controlOverlayVisible && overlayState.automationBypassCount === 0,
+        controlOverlayVisible && !manual && overlayState.automationBypassCount === 0,
       );
       const root = reactRoot;
       if (!root) return;
@@ -208,10 +212,14 @@ export default defineContentScript({
                 visible: controlOverlayVisible,
                 interrupting: overlayState.interrupting,
                 automationBypass: overlayState.automationBypassCount > 0,
+                manual,
+                takingOver: overlayState.controlMode === "taking-over",
                 agentName: overlayState.activeAgentName,
                 taskName: overlayState.activeTaskName,
                 sessionId: overlayState.activeSessionId,
                 onInterrupt: handleInterrupt,
+                onTakeOver: () => void changeManualControl("take-over"),
+                onReturn: () => void changeManualControl("return"),
               }),
             ),
           ),
@@ -288,6 +296,19 @@ export default defineContentScript({
           console.warn("[bsk overlay] interrupt did not get a clean ack from daemon");
         }
       });
+    }
+
+    async function changeManualControl(action: "take-over" | "return") {
+      const sessionId = overlays.snapshot().activeSessionId;
+      if (!sessionId || manualRequestPending) return;
+      manualRequestPending = true;
+      try {
+        await chrome.runtime.sendMessage({ kind: OVERLAY_MSG_MANUAL_CONTROL, sessionId, action });
+      } catch (err) {
+        console.warn("[bsk overlay] manual control request failed", err);
+      } finally {
+        manualRequestPending = false;
+      }
     }
 
     const onMessage = (

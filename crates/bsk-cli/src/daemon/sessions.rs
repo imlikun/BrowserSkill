@@ -72,9 +72,24 @@ pub struct SessionRegistry {
     inner: Mutex<HashMap<SessionId, Session>>,
     /// Operational metadata kept outside the public `Session` wire/domain
     /// shape so idle enforcement does not break external struct users.
-    last_activity: Mutex<HashMap<SessionId, Instant>>,
+    last_activity: Mutex<HashMap<SessionId, SessionActivity>>,
     /// Managed creates whose original extension operation has not settled.
     starting: Mutex<HashSet<SessionId>>,
+}
+
+#[derive(Debug)]
+struct SessionActivity {
+    at: Instant,
+    manual_hold: bool,
+}
+
+impl Default for SessionActivity {
+    fn default() -> Self {
+        Self {
+            at: Instant::now(),
+            manual_hold: false,
+        }
+    }
 }
 
 impl SessionRegistry {
@@ -121,7 +136,7 @@ impl SessionRegistry {
         self.last_activity
             .lock()
             .expect("session activity registry poisoned")
-            .insert(session_id, Instant::now());
+            .insert(session_id, SessionActivity::default());
     }
 
     /// Reserve a fresh, collision-free [`SessionId`] under the registry
@@ -163,7 +178,7 @@ impl SessionRegistry {
             self.last_activity
                 .lock()
                 .expect("session activity registry poisoned")
-                .insert(candidate.clone(), Instant::now());
+                .insert(candidate.clone(), SessionActivity::default());
             return Some(candidate);
         }
         None
@@ -246,19 +261,39 @@ impl SessionRegistry {
 
     /// Record accepted or completed tool activity for a live session.
     pub fn touch(&self, id: &SessionId) -> bool {
-        if !self
-            .inner
-            .lock()
-            .expect("session registry poisoned")
-            .contains_key(id)
-        {
+        let sessions = self.inner.lock().expect("session registry poisoned");
+        if !sessions.contains_key(id) {
             return false;
         }
         self.last_activity
             .lock()
             .expect("session activity registry poisoned")
-            .insert(id.clone(), Instant::now());
+            .entry(id.clone())
+            .or_default()
+            .at = Instant::now();
         true
+    }
+
+    /// Retain a session while its owning browser has explicitly yielded control.
+    pub fn set_manual_hold(&self, id: &SessionId, browser: &BrowserId, held: bool) {
+        let sessions = self.inner.lock().expect("session registry poisoned");
+        if !sessions
+            .get(id)
+            .is_some_and(|session| &session.browser_id == browser)
+        {
+            return;
+        }
+        let mut activity = self
+            .last_activity
+            .lock()
+            .expect("session activity registry poisoned");
+        activity.insert(
+            id.clone(),
+            SessionActivity {
+                at: Instant::now(),
+                manual_hold: held,
+            },
+        );
     }
 
     /// Return sessions whose last tool activity is at least `idle_for`
@@ -274,9 +309,9 @@ impl SessionRegistry {
             .values()
             .filter(|session| {
                 !starting.contains(&session.id)
-                    && activity
-                        .get(&session.id)
-                        .is_some_and(|last| now.saturating_duration_since(*last) >= idle_for)
+                    && activity.get(&session.id).is_some_and(|last| {
+                        !last.manual_hold && now.saturating_duration_since(last.at) >= idle_for
+                    })
             })
             .map(|session| session.id.clone())
             .collect()
@@ -319,6 +354,50 @@ impl SessionRegistry {
             .filter(|s| &s.browser_id == browser_id)
             .map(|s| s.id.clone())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod manual_hold_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_owning_browser_can_extend_and_release_a_manual_hold() {
+        let registry = SessionRegistry::new();
+        let id = SessionId("hold".into());
+        let owner = BrowserId("owner".into());
+        let foreign = BrowserId("foreign".into());
+        let idle = Duration::from_secs(30);
+        let session = Session {
+            id: id.clone(),
+            browser_id: owner.clone(),
+            agent_window_id: Some(1),
+            created_at_ms: 0,
+            interaction: None,
+        };
+        registry.insert(session.clone());
+        registry.set_manual_hold(&id, &foreign, true);
+        assert_eq!(
+            registry.idle_ids_at(idle, Instant::now() + idle),
+            vec![id.clone()]
+        );
+
+        registry.set_manual_hold(&id, &owner, true);
+        registry.touch(&id);
+        registry.set_manual_hold(&id, &foreign, false);
+        assert!(registry.idle_ids_at(idle, Instant::now() + idle).is_empty());
+
+        registry.set_manual_hold(&id, &owner, false);
+        assert!(registry.idle_ids_at(idle, Instant::now()).is_empty());
+        assert_eq!(
+            registry.idle_ids_at(idle, Instant::now() + idle),
+            vec![id.clone()]
+        );
+
+        registry.set_manual_hold(&id, &owner, true);
+        registry.remove(&id);
+        registry.insert(session);
+        assert_eq!(registry.idle_ids_at(idle, Instant::now() + idle), vec![id]);
     }
 }
 

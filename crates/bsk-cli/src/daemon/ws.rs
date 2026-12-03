@@ -507,6 +507,20 @@ async fn handle_inbound_text(state: &Arc<DaemonState>, client: &Arc<BrowserClien
                     );
                 }
             }
+            bsk_protocol::EventKind::SessionActivity => {
+                #[derive(serde::Deserialize)]
+                struct ManualHold {
+                    session_id: String,
+                    manual_hold: bool,
+                }
+                if let Ok(activity) = serde_json::from_value::<ManualHold>(ev.payload) {
+                    state.sessions.set_manual_hold(
+                        &super::sessions::SessionId(activity.session_id),
+                        &client.id,
+                        activity.manual_hold,
+                    );
+                }
+            }
             bsk_protocol::EventKind::SessionWindowClosed => {
                 handle_session_window_closed(state, &client.id, &ev.payload);
             }

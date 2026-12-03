@@ -21,6 +21,8 @@ export type ErrorCode =
 
 /** Stable `RpcError.data.reason` values for CLI hint selection. */
 export type RpcErrorReason =
+  | "manual_control"
+  | "observation_after_manual_control"
   | "ui_lookup_failed"
   | "task_unavailable"
   | "target_unavailable"

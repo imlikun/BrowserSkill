@@ -48,6 +48,7 @@ Tencent/BrowserSkill，本仓库只新增维护分支，不修改上游 `main`�
 3. **更新通道**：`DEFAULT_MANIFEST_URL` 指向本仓库的 releases，`bsk update` 不会再把 0.3.2 拉到上游 0.5.x。
 4. **被控标签变橙**：`tabGroups` 权限 + `chrome.tabs.group` 把被控标签放进橙色标签组，组名即控制方名字；同时内容脚本把
    favicon 换成橙底首字母徽标（页面自带图标会被记住并原样还原）。用户自己分过组的标签不动，会话结束只解散自己创建的组。
+5. **主动接管**。在任务页点「接管」，Pagehand 会等正在执行的输入结束或取消，再让用户操作原页面。点「交还给助手」后，助手需要重新观察页面再继续。助手发起的人工协助开关独立生效。配套守护进程在人工控制期间保留会话，并在交还后重新计算空闲时间。 [上游 0.4.0 人机协作设计](https://github.com/Tencent/BrowserSkill/blob/7e300ff6a35b326ac9abd03f315f30769ad01861/docs/shared-browser-control.zh-CN.md)
 
 ## 3. Windows 构建
 

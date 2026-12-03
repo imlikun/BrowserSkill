@@ -19,6 +19,7 @@ import {
   OVERLAY_AGENT_STATE,
   OVERLAY_AUTOMATION_BYPASS,
   OVERLAY_MSG_INTERRUPT,
+  OVERLAY_MSG_MANUAL_CONTROL,
   OVERLAY_MSG_READY,
   OVERLAY_MSG_WHO_AM_I,
   type OverlayAgentStateMessage,
@@ -91,7 +92,9 @@ export default defineBackground(() => {
     shouldAutoAcceptDialog: async (tabId) => {
       const tab = await chrome.tabs.get(tabId);
       const session = sessions.findByWindowId(tab.windowId);
-      return session !== null && (!session.remote || isAgentControlledTab(session, tabId));
+      if (!session || (session.remote && !isAgentControlledTab(session, tabId))) return false;
+      const mode = controlModes.get(session.sessionId);
+      return mode !== "taking-over" && mode !== "manual";
     },
   });
   const debug = new DebugManager(sessions, cdp, chrome.tabs, Date.now, new LocalDebugArchive());
@@ -261,7 +264,10 @@ export default defineBackground(() => {
     void sessionsLive.syncFromManager();
     const liveSessionIds = new Set(sessions.list().map((ctx) => ctx.sessionId));
     for (const sessionId of controlModes.keys()) {
-      if (!liveSessionIds.has(sessionId)) controlModes.delete(sessionId);
+      if (!liveSessionIds.has(sessionId)) {
+        controlModes.delete(sessionId);
+        dispatcher.clearManualControl(sessionId);
+      }
     }
     pushAllAgentOverlayStates();
     getNativeTabMarker()?.syncOwned();
@@ -272,6 +278,17 @@ export default defineBackground(() => {
     const ctx = sessions.get(sessionId);
     if (!ctx) return;
     setControlMode(sessionId, "control");
+  }
+
+  function reportManualHold(sessionId: string, held: boolean): void {
+    try {
+      transport.send({
+        event: "session.activity",
+        payload: { session_id: sessionId, manual_hold: held },
+      });
+    } catch (err) {
+      console.debug("[bsk] could not report manual control activity", err);
+    }
   }
 
   function pushOverlayStateForAgentWindow(windowId: number): void {
@@ -521,6 +538,51 @@ export default defineBackground(() => {
         void pushOverlayStateForTab(sender.tab.id, sender.tab.windowId);
       }
       return false;
+    }
+
+    if (msg.kind === OVERLAY_MSG_MANUAL_CONTROL) {
+      const ctx = sessions.get(msg.sessionId);
+      const tab = sender.tab;
+      if (
+        !ctx ||
+        sessions.isWindowCloseExpected(ctx) ||
+        sender.id !== chrome.runtime.id ||
+        sender.frameId !== 0 ||
+        tab?.windowId !== ctx.agentWindowId ||
+        typeof tab.id !== "number" ||
+        !isAgentControlledTab(ctx, tab.id)
+      ) {
+        sendResponse({ ok: false });
+        return false;
+      }
+      const mode = controlModes.get(msg.sessionId) ?? "control";
+      if (msg.action === "return" && mode === "manual" && dispatcher.returnToAgent(msg.sessionId)) {
+        reportManualHold(msg.sessionId, false);
+        setControlMode(msg.sessionId, "control");
+        sendResponse({ ok: true });
+        return false;
+      }
+      if (msg.action !== "take-over" || mode !== "control") {
+        sendResponse({ ok: false });
+        return false;
+      }
+      setControlMode(msg.sessionId, "taking-over");
+      reportManualHold(msg.sessionId, true);
+      void dispatcher
+        .holdForUser(msg.sessionId)
+        .catch((err) => {
+          console.warn("[bsk] failed to pause browser tools", err);
+          if (sessions.get(msg.sessionId) === ctx) dispatcher.clearManualControl(msg.sessionId);
+          return false;
+        })
+        .then((ok) => {
+          if (sessions.get(msg.sessionId) === ctx) {
+            if (!ok) reportManualHold(msg.sessionId, false);
+            setControlMode(msg.sessionId, ok ? "manual" : "control");
+          }
+          sendResponse({ ok });
+        });
+      return true;
     }
 
     if (msg.kind === OVERLAY_MSG_INTERRUPT) {

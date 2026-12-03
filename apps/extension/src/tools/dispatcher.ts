@@ -196,6 +196,11 @@ export class ToolDispatcher {
   private readonly hoverLatches = new Map<number, HoverLatch>();
   private pendingSessionStarts = 0;
   private idleOperationInProgress = false;
+  private readonly manualControl = new Map<string, "pausing" | "held" | "needs_observation">();
+  private readonly sessionOperations = new Map<
+    string,
+    { sessionId: string; settled: Promise<void> }
+  >();
   /**
    * Per-rpc-id `AbortController` registry. Populated inside
    * [`dispatch`] before we await the tool handler and torn down in
@@ -225,6 +230,42 @@ export class ToolDispatcher {
     this.subscription = this.transport.onMessage((msg) => {
       void this.dispatch(msg);
     });
+  }
+
+  async holdForUser(sessionId: string): Promise<boolean> {
+    const session = this.sessions.get(sessionId);
+    const state = this.manualControl.get(sessionId);
+    if (!session || state === "pausing" || state === "held") return false;
+    this.manualControl.set(sessionId, "pausing");
+    const pending: Promise<void>[] = [];
+    for (const [id, operation] of this.sessionOperations) {
+      if (operation.sessionId !== sessionId) continue;
+      this.inflightAbortControllers.get(id)?.abort();
+      pending.push(operation.settled);
+    }
+    await Promise.all(pending);
+    await this.debug?.stopForManualControl(sessionId);
+    await this.releaseHoverLatch(sessionId);
+    if (
+      this.sessions.get(sessionId) !== session ||
+      this.manualControl.get(sessionId) !== "pausing"
+    ) {
+      return false;
+    }
+    this.manualControl.set(sessionId, "held");
+    return true;
+  }
+
+  returnToAgent(sessionId: string): boolean {
+    const session = this.sessions.get(sessionId);
+    if (!session || this.manualControl.get(sessionId) !== "held") return false;
+    session.refStore.clear();
+    this.manualControl.set(sessionId, "needs_observation");
+    return true;
+  }
+
+  clearManualControl(sessionId: string): void {
+    this.manualControl.delete(sessionId);
   }
 
   /**
@@ -264,6 +305,7 @@ export class ToolDispatcher {
       }
     }
     this.inflightAbortControllers.clear();
+    this.manualControl.clear();
     const exports = this.screenshotExports;
     this.screenshotExports = new ScreenshotExports((id) => this.sessions.has(id));
     void exports.dispose();
@@ -304,6 +346,9 @@ export class ToolDispatcher {
     if (startsSession) this.pendingSessionStarts += 1;
     const ac = new AbortController();
     this.inflightAbortControllers.set(req.id, ac);
+    const taskId = (req.params as { session_id?: string } | undefined)?.session_id;
+    const manualState = taskId ? this.manualControl.get(taskId) : undefined;
+    let settleOperation: (() => void) | undefined;
     let body: ResponseFrame;
     let startedSession: string | null = null;
     let debugTicket: DebugTicket | undefined;
@@ -311,7 +356,28 @@ export class ToolDispatcher {
       if (startsSession && this.idleOperationInProgress) {
         throw new Error("Browser settings are updating; retry session start.");
       }
+      if (manualState === "pausing" || manualState === "held") {
+        throw {
+          code: "permission_denied",
+          message: "The user is controlling this task. Wait until they choose Return to Agent.",
+          data: { reason: "manual_control", effect_state: "none" },
+        } satisfies RpcError;
+      }
       const sessionId = sessionIdForBrowserControlMethod(req);
+      if (manualState === "needs_observation" && sessionId && req.method !== "tool.observe") {
+        throw {
+          code: "permission_denied",
+          message:
+            "Control was returned. Observe the current page before deciding the next action.",
+          data: { reason: "observation_after_manual_control", effect_state: "none" },
+        } satisfies RpcError;
+      }
+      if (taskId) {
+        const settled = new Promise<void>((resolve) => {
+          settleOperation = resolve;
+        });
+        this.sessionOperations.set(req.id, { sessionId: taskId, settled });
+      }
       if (sessionId) this.onBrowserControlResumed?.(sessionId);
       // Best-effort context must never prevent the requested operation.
       try {
@@ -341,12 +407,23 @@ export class ToolDispatcher {
         body = { id: req.id, error: classifyCdpError(result) };
       } else {
         body = { id: req.id, result };
+        if (
+          taskId &&
+          req.method === "tool.observe" &&
+          !ac.signal.aborted &&
+          manualState === "needs_observation" &&
+          this.manualControl.get(taskId) === "needs_observation"
+        ) {
+          this.clearManualControl(taskId);
+        }
         if (req.method === "tool.session_start") {
           startedSession = (req.params as SessionStartParams | undefined)?.session_id ?? null;
         }
       }
     } catch (err) {
-      if (isAbortLikeError(err)) {
+      if (isRpcError(err)) {
+        body = { id: req.id, error: err };
+      } else if (isAbortLikeError(err)) {
         body = {
           id: req.id,
           error: { code: "cancelled", message: "rpc aborted by daemon cancel" },
@@ -364,6 +441,8 @@ export class ToolDispatcher {
       if (startsSession) this.pendingSessionStarts -= 1;
       this.debug?.after(debugTicket, "operation failed");
       this.inflightAbortControllers.delete(req.id);
+      this.sessionOperations.delete(req.id);
+      settleOperation?.();
     }
     let sent = true;
     try {

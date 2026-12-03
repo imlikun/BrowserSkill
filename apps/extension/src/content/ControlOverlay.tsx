@@ -7,6 +7,8 @@ export interface ControlOverlayProps {
   visible: boolean;
   interrupting: boolean;
   automationBypass: boolean;
+  manual?: boolean;
+  takingOver?: boolean;
   /** Client that owns this window's session (`Codex`, …); `null` = unknown. */
   agentName?: string | null;
   /** Session id shown when the client did not supply a name. */
@@ -14,6 +16,8 @@ export interface ControlOverlayProps {
   /** Task name (`ph session start --name`); distinguishes parallel tasks. */
   taskName?: string | null;
   onInterrupt: () => void;
+  onTakeOver?: () => void;
+  onReturn?: () => void;
 }
 
 /** Longest session-id prefix shown in the hint chip. */
@@ -32,10 +36,14 @@ export function ControlOverlay({
   visible,
   interrupting,
   automationBypass,
+  manual = false,
+  takingOver = false,
   agentName = null,
   sessionId = null,
   taskName = null,
   onInterrupt,
+  onTakeOver,
+  onReturn,
 }: ControlOverlayProps) {
   const { t } = useTranslation("extension");
   const [show, setShow] = useState(false);
@@ -63,10 +71,10 @@ export function ControlOverlay({
       blocker.removeEventListener("wheel", stopScroll);
       blocker.removeEventListener("touchmove", stopScroll);
     };
-  }, [automationBypass]);
+  }, [automationBypass, manual]);
 
   useEffect(() => {
-    if (!visible || automationBypass) return;
+    if (!visible || automationBypass || manual) return;
     const stopScroll = (event: WheelEvent | TouchEvent) => {
       event.preventDefault();
       event.stopPropagation();
@@ -77,14 +85,18 @@ export function ControlOverlay({
       window.removeEventListener("wheel", stopScroll, { capture: true });
       window.removeEventListener("touchmove", stopScroll, { capture: true });
     };
-  }, [visible, automationBypass]);
+  }, [visible, automationBypass, manual]);
 
   if (!visible) return null;
 
   const pointerEvents = automationBypass ? "none" : "auto";
   const displayName =
     agentName && agentName.trim() !== "" ? agentName : t("controlOverlay.unknownAgent");
-  const statusText = t("controlOverlay.statusFor", { agent: displayName });
+  const statusText = manual
+    ? t("controlOverlay.manualStatus")
+    : t(takingOver ? "controlOverlay.takingOver" : "controlOverlay.statusFor", {
+        agent: displayName,
+      });
   const taskChip = taskName && taskName.trim() !== "" ? taskName.trim() : null;
   const sessionChip = sessionId ? sessionId.slice(0, SESSION_CHIP_LENGTH) : null;
   const fade = {
@@ -111,40 +123,44 @@ export function ControlOverlay({
 
       {/* Orange viewport frame: the "this window is controlled" cue that
           survives page layout and stands in for a native frame tint. */}
-      <div
-        data-slot="control-overlay"
-        style={{
-          position: "fixed",
-          inset: 0,
-          zIndex: 2147483646,
-          pointerEvents: "none",
-          animation: "bsk-breathe 3s ease-in-out infinite",
-          ...fade,
-        }}
-      />
+      {!manual && (
+        <div
+          data-slot="control-overlay"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 2147483646,
+            pointerEvents: "none",
+            animation: "bsk-breathe 3s ease-in-out infinite",
+            ...fade,
+          }}
+        />
+      )}
 
-      <div
-        ref={blockerRef}
-        data-slot="control-overlay-blocker"
-        onPointerDown={(event) => {
-          if (automationBypass) return;
-          event.preventDefault();
-          event.stopPropagation();
-        }}
-        onClick={(event) => {
-          if (automationBypass) return;
-          event.preventDefault();
-          event.stopPropagation();
-        }}
-        style={{
-          position: "fixed",
-          inset: 0,
-          zIndex: 2147483646,
-          pointerEvents,
-          background: "transparent",
-          ...fade,
-        }}
-      />
+      {!manual && (
+        <div
+          ref={blockerRef}
+          data-slot="control-overlay-blocker"
+          onPointerDown={(event) => {
+            if (automationBypass) return;
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={(event) => {
+            if (automationBypass) return;
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 2147483646,
+            pointerEvents,
+            background: "transparent",
+            ...fade,
+          }}
+        />
+      )}
 
       <div
         data-slot="control-overlay-pill"
@@ -158,6 +174,8 @@ export function ControlOverlay({
           display: "flex",
           alignItems: "center",
           gap: 12,
+          maxWidth: "calc(100vw - 24px)",
+          boxSizing: "border-box",
           backgroundColor: "#fff",
           borderRadius: 9999,
           padding: "10px 10px 10px 20px",
@@ -197,6 +215,7 @@ export function ControlOverlay({
               borderRadius: 9999,
               padding: "2px 10px",
               maxWidth: 260,
+              minWidth: 0,
               overflow: "hidden",
               textOverflow: "ellipsis",
               whiteSpace: "nowrap",
@@ -224,33 +243,60 @@ export function ControlOverlay({
             {sessionChip}
           </span>
         ) : null}
-        <button
-          type="button"
-          data-slot="control-overlay-stop-all"
-          disabled={interrupting}
-          onClick={onInterrupt}
-          style={{
-            pointerEvents: "auto",
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            border: "none",
-            borderRadius: 9999,
-            padding: "8px 20px 8px 16px",
-            fontSize: 15,
-            fontWeight: 600,
-            color: "#fff",
-            backgroundColor: interrupting ? "#9ca3af" : "#f97316",
-            cursor: interrupting ? "default" : "pointer",
-            opacity: interrupting ? 0.7 : 1,
-            transition: "background-color 150ms ease-out, opacity 150ms ease-out",
-            whiteSpace: "nowrap",
-            lineHeight: 1,
-          }}
-        >
-          <RiStopCircleLine size={18} color="#fff" />
-          {interrupting ? t("controlOverlay.interrupting") : t("controlOverlay.interrupt")}
-        </button>
+        {(manual ? onReturn : onTakeOver) && (
+          <button
+            type="button"
+            data-slot="control-overlay-manual-control"
+            disabled={takingOver || interrupting}
+            onClick={(event) => {
+              if (event.isTrusted) (manual ? onReturn : onTakeOver)?.();
+            }}
+            style={{
+              flexShrink: 0,
+              border: manual ? "1px solid transparent" : "1px solid #fed7aa",
+              borderRadius: 9999,
+              padding: "8px 14px",
+              color: manual ? "#fff" : "#9a3412",
+              background: manual ? "#c2410c" : "#fff7ed",
+              fontSize: 14,
+              fontWeight: 600,
+              lineHeight: 1,
+              cursor: takingOver ? "wait" : "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {manual ? t("controlOverlay.returnToAgent") : t("controlOverlay.takeOver")}
+          </button>
+        )}
+        {!manual && (
+          <button
+            type="button"
+            data-slot="control-overlay-stop-all"
+            disabled={interrupting || takingOver}
+            onClick={onInterrupt}
+            style={{
+              pointerEvents: "auto",
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              border: "none",
+              borderRadius: 9999,
+              padding: "8px 20px 8px 16px",
+              fontSize: 15,
+              fontWeight: 600,
+              color: "#fff",
+              backgroundColor: interrupting ? "#9ca3af" : "#f97316",
+              cursor: interrupting ? "default" : "pointer",
+              opacity: interrupting ? 0.7 : 1,
+              transition: "background-color 150ms ease-out, opacity 150ms ease-out",
+              whiteSpace: "nowrap",
+              lineHeight: 1,
+            }}
+          >
+            <RiStopCircleLine size={18} color="#fff" />
+            {interrupting ? t("controlOverlay.interrupting") : t("controlOverlay.interrupt")}
+          </button>
+        )}
       </div>
     </>
   );

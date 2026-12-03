@@ -140,7 +140,11 @@
     "statusFor": "{{agent}} 正在控制",
     "unknownAgent": "未知 Agent",
     "interrupt": "中斷",
-    "interrupting": "中斷中…"
+    "interrupting": "中斷中…",
+    "takeOver": "接管",
+    "takingOver": "正在暫停…",
+    "manualStatus": "你正在操作",
+    "returnToAgent": "交還給助手"
   },
   "borrowConfirmation": {
     "title": "允許借用分頁？",

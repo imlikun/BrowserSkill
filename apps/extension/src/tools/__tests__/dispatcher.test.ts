@@ -49,6 +49,86 @@ describe("ToolDispatcher", () => {
     vi.unstubAllGlobals();
   });
 
+  it("drains old input and requires a fresh observation after a user handoff", async () => {
+    const { transport, sent, deliver } = fakeTransport();
+    let windowId = 1;
+    const sessions = new SessionManager({
+      agentWindow: {
+        create: vi.fn(async () => ({ windowId: windowId++, initialTabIds: [] })),
+        remove: vi.fn(),
+        ensureActiveTab: vi.fn(),
+      },
+    });
+    const session = await sessions.start("held");
+    await sessions.start("other");
+    const clearRefs = vi.spyOn(session.refStore, "clear");
+    const dispatcher = new ToolDispatcher({ transport, sessions });
+    let finishOldOperation = () => {};
+    const oldOperation = new Promise<void>((resolve) => {
+      finishOldOperation = resolve;
+    });
+    const invoke = vi
+      .spyOn(
+        dispatcher as unknown as {
+          invoke: (req: RequestFrame, signal: AbortSignal) => Promise<unknown>;
+        },
+        "invoke",
+      )
+      .mockImplementation(async (req) => {
+        if (req.id === "old") await oldOperation;
+        if (req.id === "failed-observation")
+          return { code: "cdp_failed", message: "page unavailable" };
+        return { ok: true };
+      });
+    const request = (id: string, method: string, sessionId = "held") => {
+      deliver({ id, method, params: { session_id: sessionId } });
+    };
+    const reply = (id: string) => sent.find((frame) => "id" in frame && frame.id === id);
+    dispatcher.start();
+
+    request("old", "tool.click");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+    const hold = dispatcher.holdForUser("held");
+    expect(invoke.mock.calls[0][1].aborted).toBe(true);
+    expect(dispatcher.returnToAgent("held")).toBe(false);
+    request("racing", "tool.fill");
+    request("other", "tool.click", "other");
+    await vi.waitFor(() => expect(reply("other")).toMatchObject({ result: { ok: true } }));
+    expect(reply("racing")).toMatchObject({ error: { data: { reason: "manual_control" } } });
+
+    finishOldOperation();
+    await expect(hold).resolves.toBe(true);
+    request("during-hold", "tool.evaluate");
+    expect(reply("during-hold")).toMatchObject({ error: { data: { reason: "manual_control" } } });
+    expect(dispatcher.returnToAgent("held")).toBe(true);
+    expect(clearRefs).toHaveBeenCalledOnce();
+    request("stale", "tool.click");
+    expect(reply("stale")).toMatchObject({
+      error: { data: { reason: "observation_after_manual_control" } },
+    });
+
+    request("failed-observation", "tool.observe");
+    await vi.waitFor(() =>
+      expect(reply("failed-observation")).toMatchObject({ error: { code: "cdp_failed" } }),
+    );
+    request("still-stale", "tool.click");
+    expect(reply("still-stale")).toMatchObject({
+      error: { data: { reason: "observation_after_manual_control" } },
+    });
+    request("observe", "tool.observe");
+    await vi.waitFor(() => expect(reply("observe")).toMatchObject({ result: { ok: true } }));
+    request("new", "tool.click");
+    await vi.waitFor(() => expect(reply("new")).toMatchObject({ result: { ok: true } }));
+    expect(invoke.mock.calls.map(([req]) => req.id)).toEqual([
+      "old",
+      "other",
+      "failed-observation",
+      "observe",
+      "new",
+    ]);
+    dispatcher.stop();
+  });
+
   it.each([
     "tool.snapshot",
     "tool.evaluate",

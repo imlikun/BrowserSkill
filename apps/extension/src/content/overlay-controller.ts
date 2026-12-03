@@ -67,7 +67,12 @@ export class OverlayController {
   }
 
   isControlVisible(): boolean {
-    return this.state.activeSessionId !== null && this.state.controlMode === "control";
+    return (
+      this.state.activeSessionId !== null &&
+      (this.state.controlMode === "control" ||
+        this.state.controlMode === "taking-over" ||
+        this.state.controlMode === "manual")
+    );
   }
 
   addBorrowRequest(request: BorrowRequestData): void {
@@ -107,7 +112,7 @@ export class OverlayController {
       this.state.activeTaskName = taskName;
       return;
     }
-    if ((mode === "interrupting" || mode === "paused") && sessionId) {
+    if (mode !== "hidden" && sessionId) {
       this.state.activeSessionId = sessionId;
       this.state.interrupting = mode === "interrupting";
       this.state.controlMode = mode;
@@ -194,7 +199,9 @@ export class OverlayController {
 export function shouldShowAgentControlOverlay(state: OverlayState): boolean {
   return (
     state.controlVisible &&
-    !state.controlHintsHidden &&
+    (!state.controlHintsHidden ||
+      state.controlMode === "manual" ||
+      state.controlMode === "taking-over") &&
     !state.suppressControlAfterRecord &&
     state.activeHelp === null &&
     state.activeRecord === null

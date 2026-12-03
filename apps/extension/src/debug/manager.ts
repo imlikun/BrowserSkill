@@ -940,6 +940,12 @@ export class DebugManager {
     for (const state of this.runs.values())
       if (state.run.tab_id === tabId) this.stopState(state, reason);
   }
+
+  async stopForManualControl(sessionId: string): Promise<void> {
+    const runs = [...this.runs.values()].filter(({ run }) => run.session_id === sessionId);
+    for (const state of runs) this.stopState(state, "manual_control");
+    await Promise.all(runs.map(({ controlCleanup }) => controlCleanup));
+  }
   private release(state: RunState, reason: string): void {
     this.stopState(state, reason);
     state.released = true;

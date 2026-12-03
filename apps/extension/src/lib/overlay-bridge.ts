@@ -17,6 +17,7 @@
 export const OVERLAY_MSG_WHO_AM_I = "overlay.who_am_i";
 export const OVERLAY_MSG_READY = "overlay.ready";
 export const OVERLAY_MSG_INTERRUPT = "overlay.interrupt";
+export const OVERLAY_MSG_MANUAL_CONTROL = "overlay.manual_control";
 
 /**
  * WXT shadow-host element name (`createShadowRootUi({ name })`) and the marker
@@ -63,7 +64,13 @@ export interface OverlayReadyRequest {
   kind: typeof OVERLAY_MSG_READY;
 }
 
-export type OverlayMode = "control" | "interrupting" | "paused" | "hidden";
+export type OverlayMode =
+  | "control"
+  | "interrupting"
+  | "paused"
+  | "taking-over"
+  | "manual"
+  | "hidden";
 
 /** Background → content: complete, authoritative control-overlay state. */
 export const OVERLAY_AGENT_STATE = "bh-agent-overlay-state";
@@ -102,6 +109,12 @@ export interface OverlayInterruptRequest {
 
 export interface OverlayInterruptResponse {
   ok: boolean;
+}
+
+export interface OverlayManualControlRequest {
+  kind: typeof OVERLAY_MSG_MANUAL_CONTROL;
+  sessionId: string;
+  action: "take-over" | "return";
 }
 
 /** Background → content: temporarily disable overlay click blocker for CDP clicks. */
@@ -186,6 +199,8 @@ export function isOverlayAgentStateMessage(message: unknown): message is Overlay
     (candidate.mode === "control" ||
       candidate.mode === "interrupting" ||
       candidate.mode === "paused" ||
+      candidate.mode === "taking-over" ||
+      candidate.mode === "manual" ||
       candidate.mode === "hidden") &&
     // Older backgrounds omit the field; treat that as "no name".
     (candidate.agentName === undefined ||
@@ -199,4 +214,8 @@ export function isOverlayAgentStateMessage(message: unknown): message is Overlay
   );
 }
 
-export type OverlayMessage = OverlayWhoAmIRequest | OverlayReadyRequest | OverlayInterruptRequest;
+export type OverlayMessage =
+  | OverlayWhoAmIRequest
+  | OverlayReadyRequest
+  | OverlayInterruptRequest
+  | OverlayManualControlRequest;

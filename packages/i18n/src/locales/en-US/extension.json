@@ -140,7 +140,11 @@
     "statusFor": "{{agent}} is controlling",
     "unknownAgent": "Unknown agent",
     "interrupt": "Interrupt",
-    "interrupting": "Interrupting…"
+    "interrupting": "Interrupting…",
+    "takeOver": "Take over",
+    "takingOver": "Pausing the agent…",
+    "manualStatus": "You’re in control",
+    "returnToAgent": "Return to Agent"
   },
   "borrowConfirmation": {
     "title": "Allow tab borrow?",

@@ -140,7 +140,11 @@
     "statusFor": "{{agent}} 正在控制",
     "unknownAgent": "未知 Agent",
     "interrupt": "中断",
-    "interrupting": "中断中…"
+    "interrupting": "中断中…",
+    "takeOver": "接管",
+    "takingOver": "正在停手…",
+    "manualStatus": "你正在操作",
+    "returnToAgent": "交还给助手"
   },
   "borrowConfirmation": {
     "title": "允许借用标签页？",
