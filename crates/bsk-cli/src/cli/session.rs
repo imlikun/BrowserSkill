@@ -655,6 +655,7 @@ mod start_params_tests {
             let params = StartParams {
                 request_id: None,
                 task_name: task_name.clone(),
+                agent_name: None,
                 browser_instance_id: None,
                 width: None,
                 height: None,
